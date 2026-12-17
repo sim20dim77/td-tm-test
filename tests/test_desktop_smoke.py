@@ -41,6 +41,12 @@ def test_window_builds_and_summary_updates(app):
     assert 'Будет сохранено кадров: 21' in app.sim_info.get()
 
 
+def test_examples_load(app):
+    app.load_example(1)
+    kinds = [o.type for o in app.ed.scene.objects]
+    assert 'white' in kinds and 'rect' in kinds
+
+
 def test_add_and_edit_object(app):
     app.src_choice.set('Плоская волна')
     app.add_source()

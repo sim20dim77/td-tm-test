@@ -16,11 +16,12 @@ from matplotlib.figure import Figure  # noqa: E402
 
 from draw import draw_scene  # noqa: E402
 from editor import SceneEditor  # noqa: E402
-from logic import (HELP_TEXT, fmt, large_grid_message, low_ppw_message,  # noqa: E402
+from examples import EXAMPLES, make_example  # noqa: E402
+from logic import (HELP_TEXT, fmt, guide_text, large_grid_message, low_ppw_message,  # noqa: E402
                    make_result, memory_message, object_info, parse_props, parse_scene_fields,
                    parse_sim_params, sim_summary, sim_summary_text)
 from scene import (C, PARAM_SPECS, REGION_TYPES, SOURCE_TYPES, TYPE_NAMES, Scene,  # noqa: E402
-                   example_scene, format_points)
+                   format_points, param_help)
 from solver import FDTDSolver, SimulationError  # noqa: E402
 from player import PlayerWindow  # noqa: E402
 
@@ -52,7 +53,10 @@ class EditorApp:
         m = tk.Menu(self.root)
         fm = tk.Menu(m, tearoff=False)
         fm.add_command(label='Новая сцена', command=self.new_scene)
-        fm.add_command(label='Пример сцены', command=self.load_example)
+        em = tk.Menu(fm, tearoff=False)
+        for i, (name, _desc, _make) in enumerate(EXAMPLES):
+            em.add_command(label=name, command=lambda i=i: self.load_example(i))
+        fm.add_cascade(label='Примеры сцен', menu=em)
         fm.add_separator()
         fm.add_command(label='Открыть…', command=self.open_scene)
         fm.add_command(label='Сохранить…', command=self.save_scene)
@@ -62,6 +66,9 @@ class EditorApp:
         hm = tk.Menu(m, tearoff=False)
         hm.add_command(label='Управление',
                        command=lambda: messagebox.showinfo('Справка', HELP_TEXT))
+        hm.add_command(label='Пошаговая инструкция',
+                       command=lambda: messagebox.showinfo('Пошаговая инструкция',
+                                                           guide_text()))
         m.add_cascade(label='Справка', menu=hm)
         self.root.config(menu=m)
 
@@ -243,8 +250,10 @@ class EditorApp:
         sc = self.ed.scene
         self.set_scene(Scene(sc.width, sc.height, sc.resolution, sc.pml, sc.eps_bg))
 
-    def load_example(self):
-        self.set_scene(example_scene())
+    def load_example(self, index):
+        scene, desc = make_example(index)
+        self.set_scene(scene)
+        self.status.set(desc)
 
     def open_scene(self):
         path = filedialog.askopenfilename(filetypes=[('Сцена FDTD', '*.json'), ('Все', '*.*')])
@@ -365,22 +374,25 @@ class EditorApp:
                                                            sticky=tk.W, pady=(0, 4))
         r = 1
         for key, label, typ in PARAM_SPECS[obj.type]:
+            hint = param_help(obj.type, key)
             ttk.Label(self.props_inner, text=label, wraplength=200).grid(
                 row=r, column=0, sticky=tk.W, pady=1)
             if typ == 'bool':
                 var = tk.BooleanVar(value=bool(obj.get(key)))
-                ttk.Checkbutton(self.props_inner, variable=var).grid(row=r, column=1,
-                                                                     sticky=tk.W)
+                widget = ttk.Checkbutton(self.props_inner, variable=var)
+                widget.grid(row=r, column=1, sticky=tk.W)
             elif typ == 'points':
                 var = tk.Text(self.props_inner, width=18, height=7, font=('Consolas', 9))
                 var.insert('1.0', format_points(obj.params['points']))
                 var.grid(row=r, column=1, sticky=tk.EW, pady=1)
+                widget = var
             else:
                 var = tk.StringVar(value=str(int(obj.get(key))) if typ == 'int'
                                    else fmt(obj.get(key)))
-                e = ttk.Entry(self.props_inner, textvariable=var, width=12)
-                e.grid(row=r, column=1, sticky=tk.EW, pady=1)
-                e.bind('<Return>', lambda ev: self.apply_props())
+                widget = ttk.Entry(self.props_inner, textvariable=var, width=12)
+                widget.grid(row=r, column=1, sticky=tk.EW, pady=1)
+                widget.bind('<Return>', lambda ev: self.apply_props())
+            widget.bind('<FocusIn>', lambda ev, h=hint: self.status.set(h))
             self.prop_vars[key] = (typ, var)
             r += 1
         self.props_inner.columnconfigure(1, weight=1)

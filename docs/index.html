@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FDTD 2D (TM-мода, PML) — веб-версия</title>
+<link rel="icon" href="data:,">
+<style>
+  header select { font: inherit; padding: 4px; border-radius: 4px; border: 1px solid #5b7291; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; font-size: 14px; color: #222; background: #eef1f5; }
+  #boot { padding: 24px; color: #444; }
+  header { background: #2d3e50; color: #fff; padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 16px; font-weight: 600; margin: 0 12px 0 0; }
+  .btn { padding: 4px 10px; border: 1px solid #9aa6b8; background: #fff; border-radius: 4px; cursor: pointer; font: inherit; }
+  .btn:hover:not(:disabled) { background: #e3ebf7; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.on { background: #c9dcff; border-color: #4f78c2; }
+  header .btn { background: #3c516a; color: #fff; border-color: #5b7291; }
+  header .btn:hover { background: #4a6282; }
+  .layout { display: flex; gap: 10px; padding: 10px; align-items: flex-start; }
+  .canvas-col { flex: 1 1 auto; min-width: 0; }
+  .tools { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .scene-wrap { background: #fff; border: 1px solid #c8ced8; border-radius: 4px; padding: 4px; }
+  .scene-img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
+  .status { margin-top: 6px; color: #333; min-height: 1.2em; font-family: Consolas, monospace; font-size: 13px; }
+  .panel { width: 380px; flex: 0 0 380px; background: #fff; border: 1px solid #c8ced8; border-radius: 4px; }
+  .tabs { display: flex; border-bottom: 1px solid #c8ced8; }
+  .tabs .btn { border: none; border-radius: 0; flex: 1; background: #f4f6f9; }
+  .tabs .btn.on { background: #fff; font-weight: 600; }
+  .tab { padding: 10px; }
+  fieldset { border: 1px solid #c8ced8; border-radius: 4px; margin: 0 0 10px; padding: 8px; }
+  legend { padding: 0 4px; color: #333; }
+  .grid2 { display: grid; grid-template-columns: 1fr 150px; gap: 4px 8px; align-items: center; }
+  .grid2 input[type=text], .grid2 textarea { width: 100%; box-sizing: border-box; font: inherit; }
+  .grid2 textarea { font-family: Consolas, monospace; font-size: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+  .row > span:first-child { flex: 1 1 auto; }
+  input[type=text], select { font: inherit; padding: 2px 4px; }
+  input.short { width: 90px; }
+  .hint { color: #555; font-size: 13px; margin: 6px 0; white-space: pre-line; }
+  .prop-title { font-weight: 600; margin-bottom: 6px; }
+  .objlist { width: 100%; box-sizing: border-box; font-family: Consolas, monospace; font-size: 13px; margin-bottom: 6px; }
+  .btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  .btnrow .btn { flex: 1 1 auto; }
+  progress { width: 100%; }
+  .overlay { position: fixed; inset: 0; background: rgba(20, 28, 40, .55); display: flex; align-items: center; justify-content: center; z-index: 10; }
+  .overlay[hidden] { display: none; }
+  .player { background: #fff; border-radius: 6px; padding: 12px; max-width: 96vw; max-height: 96vh; overflow: auto; }
+  .player-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .frame-row { display: flex; gap: 8px; align-items: flex-start; }
+  .cb { display: flex; flex-direction: column; align-items: center; font-size: 12px; color: #333; }
+  .cb img { width: 16px; height: 240px; border: 1px solid #aaa; }
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .controls input[type=range] { flex: 1 1 260px; }
+  .controls input.num { width: 56px; }
+  .caption { color: #555; font-size: 12px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div id="boot">Загрузка Python и научных библиотек… (первый запуск может занять до минуты)</div>
+<div id="app" hidden></div>
+<script type="module">
+  import { loadPyodide } from './pyodide/pyodide.mjs';
+
+  const boot = document.getElementById('boot');
+  const say = (text) => { boot.textContent = text; };
+  try {
+    say('Загрузка Python…');
+    const pyodide = await loadPyodide({ indexURL: './pyodide/' });
+    window.pyodide = pyodide;
+    say('Загрузка numpy, matplotlib, Pillow…');
+    await pyodide.loadPackage(['numpy', 'matplotlib', 'pillow']);
+    say('Запуск…');
+    const files = await (await fetch('app/manifest.json')).json();
+    for (const name of files) {
+      pyodide.FS.writeFile('/home/pyodide/' + name, await (await fetch('app/' + name)).text());
+    }
+    pyodide.FS.writeFile('/home/pyodide/reference.json', await (await fetch('app/reference.json')).text());
+    await pyodide.runPythonAsync('import web_app\nawait web_app.start()');
+    boot.hidden = true;
+  } catch (err) {
+    say('Не удалось запустить: ' + err);
+    console.error(err);
+  }
+</script>
+</body>
+</html>
