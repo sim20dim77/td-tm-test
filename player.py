@@ -7,10 +7,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 
-MODES = ['Ez (поле)', '|Ez| (модуль)', 'Ez² (мгновенная интенсивность)',
-         '⟨Ez²⟩ (усреднённая за период)']
-CMAPS_SIGNED = ['RdBu_r', 'seismic', 'coolwarm', 'bwr', 'PuOr_r']
-CMAPS_POS = ['inferno', 'magma', 'viridis', 'hot', 'gray']
+from playback import CMAPS_POS, CMAPS_SIGNED, MODES, frame_data, global_vmax
 
 
 class PlayerWindow(tk.Toplevel):
@@ -116,22 +113,11 @@ class PlayerWindow(tk.Toplevel):
 
     # ------------------------------------------------------------ данные
     def _data(self, i, mode):
-        f = self.frames
-        if mode == 0:
-            return f[i]
-        if mode == 1:
-            return np.abs(f[i])
-        if mode == 2:
-            return f[i] ** 2
-        w = self.r['avg_window']
-        return np.mean(f[max(0, i - w + 1):i + 1].astype(np.float64) ** 2, axis=0)
+        return frame_data(self.frames, i, mode, self.r['avg_window'])
 
     def _global_vmax(self, mode):
         if mode not in self._vmax_cache:
-            ids = np.unique(np.linspace(self.nf // 4, self.nf - 1, 16).astype(int))
-            vals = np.concatenate([np.abs(self._data(i, mode)).ravel() for i in ids])
-            v = float(np.percentile(vals, 99.7)) if vals.size else 1.0
-            self._vmax_cache[mode] = v if v > 0 else 1e-12
+            self._vmax_cache[mode] = global_vmax(self.frames, mode, self.r['avg_window'])
         return self._vmax_cache[mode]
 
     # --------------------------------------------------------- отрисовка

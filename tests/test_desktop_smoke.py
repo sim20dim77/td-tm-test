@@ -44,10 +44,10 @@ def test_window_builds_and_summary_updates(app):
 def test_add_and_edit_object(app):
     app.src_choice.set('Плоская волна')
     app.add_source()
-    app.select(app.scene.objects[-1])
+    app.select(app.ed.scene.objects[-1])
     app.prop_vars['freq'][1].set('350')
     app.apply_props()
-    assert app.selected.params['freq'] == 350.0
+    assert app.ed.selected.params['freq'] == 350.0
 
 
 def test_full_simulation_opens_player(app):
