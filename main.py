@@ -17,34 +17,14 @@ from matplotlib.colors import Normalize  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 from matplotlib.patches import Circle, Polygon as MplPolygon, Rectangle  # noqa: E402
 
-from scene import (C, EPS_MIN, LINE_SOURCES, PARAM_SPECS, REGION_TYPES, SOURCE_TYPES,  # noqa: E402
+from scene import (C, LINE_SOURCES, PARAM_SPECS, REGION_TYPES, SOURCE_TYPES,  # noqa: E402
                    TYPE_NAMES, Scene, SceneObject, example_scene, format_points, hit_test,
-                   lens_geometry, parse_points, region_outline, source_segment, validate_params)
+                   region_outline, source_segment)
+from logic import (HELP_TEXT, apply_params, fmt, large_grid_message, low_ppw_message,  # noqa: E402
+                   make_result, memory_message, object_info, parse_props, parse_scene_fields,
+                   parse_sim_params, sim_summary, sim_summary_text)
 from solver import FDTDSolver, SimulationError  # noqa: E402
 from player import PlayerWindow  # noqa: E402
-
-HELP_TEXT = """Редактор сцены
-• Щелчок по объекту — выбрать его; перетаскивание — переместить.
-• Параметры выбранного объекта меняются на вкладке «Объекты»
-  (Enter или кнопка «Применить»). Delete — удалить объект.
-• Многоугольник: выберите его в списке областей и нажмите «Добавить»,
-  затем щёлкайте по сцене, ставя вершины. Двойной щелчок, правая кнопка
-  или Enter — завершить, Esc — отменить.
-• Области, стоящие ниже в списке, перекрывают вышестоящие.
-• Панель инструментов под сценой позволяет масштабировать вид
-  (пока включены лупа/сдвиг, редактирование мышью отключено).
-
-Единицы: длины — мкм, частоты — ТГц (λ[мкм] = 299.79 / f[ТГц]).
-Шаг сетки dx = 1/разрешение, шаг по времени dt = dx / (2c).
-Для точности нужно ≥ 10–15 ячеек на длину волны в самой плотной среде.
-
-Расчёт: задайте число шагов и как часто сохранять кадры, нажмите
-«Рассчитать». По окончании откроется окно анимации с перемоткой,
-паузой, выбором режима отображения и экспортом в GIF."""
-
-
-def fmt(v):
-    return f'{v:.6g}'
 
 
 class EditorApp:
@@ -242,20 +222,11 @@ class EditorApp:
 
     def apply_scene(self):
         try:
-            v = {k: float(var.get().replace(',', '.')) for k, var in self.scene_vars.items()}
-            if v['width'] <= 0 or v['height'] <= 0 or v['resolution'] <= 0:
-                raise ValueError('Размеры и разрешение должны быть положительными')
-            if v['pml'] < 0 or v['pml'] != int(v['pml']):
-                raise ValueError('Толщина PML — целое неотрицательное число ячеек')
-            if v['eps_bg'] < EPS_MIN:
-                raise ValueError(f'ε фона должно быть не меньше {EPS_MIN}')
+            v = parse_scene_fields({k: var.get() for k, var in self.scene_vars.items()})
             nx = round(v['width'] * v['resolution']) + 1
             ny = round(v['height'] * v['resolution']) + 1
-            if 2 * v['pml'] + 6 > min(nx, ny):
-                raise ValueError('Слой PML слишком толстый для такого размера сцены')
-            if nx * ny > 4_000_000 and not messagebox.askyesno(
-                    'Большая сетка', f'Сетка {nx} × {ny} очень велика, расчёт будет '
-                                    f'медленным. Продолжить?'):
+            warn = large_grid_message(nx, ny)
+            if warn and not messagebox.askyesno('Большая сетка', warn):
                 return
         except ValueError as e:
             messagebox.showerror('Ошибка', str(e))
@@ -457,69 +428,25 @@ class EditorApp:
         self.props_inner.columnconfigure(1, weight=1)
         ttk.Button(self.props_inner, text='Применить', command=self.apply_props).grid(
             row=r, column=0, columnspan=2, sticky=tk.EW, pady=(8, 2))
-        info = self._object_info(obj)
+        info = object_info(self.scene, obj)
         if info:
             ttk.Label(self.props_inner, text=info, foreground='#444', wraplength=340,
                       justify=tk.LEFT).grid(row=r + 1, column=0, columnspan=2, sticky=tk.W)
-
-    def _object_info(self, obj):
-        sc = self.scene
-        if obj.type == 'white':
-            l1, l2 = C / obj.params['fmax'], C / obj.params['fmin']
-            return (f'Диапазон длин волн в вакууме: {l1 * 1000:.0f}–{l2 * 1000:.0f} нм.\n'
-                    f'Ячеек на кратчайшую λ (в вакууме): {l1 / sc.dx:.1f}.')
-        if obj.is_source:
-            lam = C / obj.params['freq']
-            return (f'λ в вакууме = {lam * 1000:.1f} нм ({lam / sc.dx:.1f} ячеек), '
-                    f'период T = {1000 / obj.params["freq"]:.3g} фс.')
-        n = obj.params['n']
-        txt = f'ñ = {n:.4g} + {obj.params["kappa"]:.4g}i.'
-        if obj.type in ('lens', 'concave_lens') and obj.params['kappa'] == 0:
-            convex = obj.type == 'lens'
-            sag2 = obj.params['thickness'] if convex else 2 * obj.params['sag']
-            R, _ = lens_geometry(obj.params['diameter'], sag2)
-            nb = math.sqrt(sc.eps_bg)
-            rel = n / nb - 1
-            power = rel * ((2 if convex else -2) / R - rel * obj.params['thickness'] / (n / nb * R * R))
-            if power:
-                fl = 1 / power
-                txt += (f'\nРадиус кривизны R = {R:.3g} мкм, фокусное расстояние '
-                        f'(толстая линза) ≈ {fl:.3g} мкм.')
-        return txt
 
     def apply_props(self):
         obj = self.selected
         if obj is None:
             return
-        new = {}
+        raw = {}
+        for key, (typ, var) in self.prop_vars.items():
+            raw[key] = (typ, var.get('1.0', tk.END) if typ == 'points' else var.get())
         try:
-            for key, (typ, var) in self.prop_vars.items():
-                if typ == 'bool':
-                    new[key] = bool(var.get())
-                elif typ == 'points':
-                    new[key] = parse_points(var.get('1.0', tk.END))
-                elif typ == 'int':
-                    new[key] = int(float(var.get().replace(',', '.')))
-                else:
-                    new[key] = float(var.get().replace(',', '.'))
-            validate_params(obj.type, new)
+            new = parse_props(obj.type, raw)
         except ValueError as e:
-            msg = str(e)
-            if 'could not convert' in msg or 'invalid literal' in msg:
-                msg = 'Введите корректные числовые значения'
-            messagebox.showerror('Ошибка', msg)
+            messagebox.showerror('Ошибка', str(e))
             return
-        if obj.type == 'polygon':
-            old_x, old_y = obj.get('x'), obj.get('y')
-            sx = self.prop_vars['x'][1].get()
-            sy = self.prop_vars['y'][1].get()
-            obj.params.update(n=new['n'], kappa=new['kappa'], disp = new['disp'])
-            obj.params['points'] = new['points']
-            dx = new['x'] - old_x if sx != fmt(old_x) else 0.0
-            dy = new['y'] - old_y if sy != fmt(old_y) else 0.0
-            obj.move(dx, dy)
-        else:
-            obj.params.update(new)
+        apply_params(obj, new, raw_x=raw.get('x', (None, None))[1],
+                     raw_y=raw.get('y', (None, None))[1])
         self.after_objects_changed()
         self.status.set('Свойства объекта применены')
 
@@ -688,40 +615,15 @@ class EditorApp:
 
     # =========================================================== расчёт
     def _read_sim_params(self):
-        steps = int(self.steps_var.get())
-        every = int(self.every_var.get())
-        if steps < 1 or every < 1:
-            raise ValueError
-        return steps, every
+        return parse_sim_params(self.steps_var.get(), self.every_var.get())
 
     def update_sim_info(self):
-        sc = self.scene
         try:
             steps, every = self._read_sim_params()
         except ValueError:
             self.sim_info.set('Введите целые положительные числа.')
             return
-        nx, ny = sc.grid_shape()
-        dt_fs = sc.dx / (2 * C) * 1000
-        nfr = steps // every + 1
-        mem = nfr * nx * ny * 4 / 2 ** 20
-        T = steps * dt_fs
-        txt = (f'Будет сохранено кадров: {nfr} (≈ {mem:.0f} МБ).\n'
-               f'Моделируемое время: {T:.1f} фс — за это время свет в вакууме проходит '
-               f'{C * T / 1000:.2f} мкм (диагональ сцены {math.hypot(sc.width, sc.height):.2f} '
-               f'мкм).')
-        fmax = 0.0
-        for o in sc.sources:
-            fmax = max(fmax, o.params['fmax'] if o.type == 'white' else o.params['freq'])
-        if fmax > 0:
-            eps_max = max([sc.eps_bg] + [o.params['n'] ** 2 for o in sc.regions])
-            ppw = C / fmax / math.sqrt(eps_max) / sc.dx
-            txt += f'\nЯчеек на кратчайшую длину волны в самой плотной среде: {ppw:.1f}'
-            if ppw < 10:
-                txt += ' — мало! Увеличьте разрешение (рекомендуется ≥ 10–15).'
-        else:
-            txt += '\nНа сцене нет источников.'
-        self.sim_info.set(txt)
+        self.sim_info.set(sim_summary_text(sim_summary(self.scene, steps, every)))
 
     def run_simulation(self):
         if self.running:
@@ -743,18 +645,13 @@ class EditorApp:
             return
         finally:
             self.root.config(cursor='')
-        ppw = solver.points_per_wavelength()
-        if ppw < 6 and not messagebox.askyesno(
-                'Низкое разрешение', f'На длину волны приходится лишь {ppw:.1f} ячеек — '
-                                     f'результат будет сильно искажён численной дисперсией.\n'
-                                     f'Всё равно рассчитать?'):
+        warn = low_ppw_message(solver.points_per_wavelength())
+        if warn and not messagebox.askyesno('Низкое разрешение', warn):
             self.sim_status.set('')
             return
         nfr = steps // every + 1
-        mem = nfr * solver.nx * solver.ny * 4
-        if mem > 1.5e9 and not messagebox.askyesno(
-                'Много памяти', f'Для хранения кадров потребуется ≈ {mem / 2 ** 30:.1f} ГБ. '
-                                f'Продолжить? (Можно увеличить шаг сохранения.)'):
+        warn = memory_message(nfr * solver.nx * solver.ny * 4)
+        if warn and not messagebox.askyesno('Много памяти', warn):
             self.sim_status.set('')
             return
         try:
@@ -812,19 +709,7 @@ class EditorApp:
             self.sim_status.set('Расчёт остановлен — нет сохранённых кадров.')
             return
         sc = s['scene']
-        dx = solver.dx
-        period_steps = (1.0 / solver.f_ref) / solver.dt
-        result = dict(
-            frames=s['frames'][:k],
-            steps=np.array(s['frame_steps'][:k]),
-            dt_fs=solver.dt * 1000,
-            extent=(-0.5 * dx, (solver.nx - 0.5) * dx, -0.5 * dx, (solver.ny - 0.5) * dx),
-            outlines=[region_outline(o) for o in sc.regions],
-            sources=[o.position() for o in sc.sources],
-            scene_size=(sc.width, sc.height),
-            pml_um=sc.pml_um,
-            avg_window=max(1, int(round(period_steps / s['every']))),
-        )
+        result = make_result(sc, solver, s['frames'][:k], s['frame_steps'][:k], s['every'])
         self.last_result = result
         self.sim = None
         self.reopen_btn.configure(state=tk.NORMAL)
